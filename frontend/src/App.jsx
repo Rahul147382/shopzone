@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from "react";
 import {
   HashRouter,
@@ -10,6 +9,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import axios from "axios";
+import Admin from "./Admin";
 import "./App.css";
 
 const API = "https://shopzone-y3am.onrender.com/api/auth";
@@ -740,7 +740,10 @@ function Login({ onLogin }) {
       localStorage.setItem("shopzoneToken", response.data.token);
 
       onLogin(response.data.user);
-      navigate("/");
+
+      navigate(
+        response.data.user.role === "admin" ? "/admin" : "/"
+      );
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -1067,7 +1070,19 @@ function App() {
           <Route path="/login" element={<Login onLogin={setUser} />} />
           <Route path="/signup" element={<Signup />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route
+            path="/admin"
+            element={<Navigate to="/login" replace />}
+          />
           <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      ) : user.role === "admin" ? (
+        <Routes>
+          <Route path="/admin" element={<Admin />} />
+          <Route
+            path="*"
+            element={<Navigate to="/admin" replace />}
+          />
         </Routes>
       ) : (
         <>
@@ -1084,6 +1099,10 @@ function App() {
             <Route
               path="/account"
               element={<Account user={user} onLogout={logout} />}
+            />
+            <Route
+              path="/admin"
+              element={<Navigate to="/" replace />}
             />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

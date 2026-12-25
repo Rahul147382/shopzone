@@ -8,17 +8,17 @@ import User from "../models/User.js";
 
 const router = express.Router();
 
-// BREVO EMAIL FUNCTION
+// SEND EMAIL USING BREVO
 async function sendBrevoEmail(to, subject, htmlContent, textContent) {
   const apiKey = process.env.BREVO_API_KEY;
   const senderEmail = process.env.BREVO_SENDER_EMAIL;
   const senderName = process.env.BREVO_SENDER_NAME || "ShopZone";
 
   if (!apiKey || !senderEmail) {
-    throw new Error("Brevo API Key or sender email missing in .env");
+    throw new Error("Brevo email configuration missing");
   }
 
-  const response = await axios.post(
+  await axios.post(
     "https://api.brevo.com/v3/smtp/email",
     {
       sender: {
@@ -34,12 +34,10 @@ async function sendBrevoEmail(to, subject, htmlContent, textContent) {
       headers: {
         "api-key": apiKey,
         "Content-Type": "application/json",
-        Accept: "application/json",
+        accept: "application/json",
       },
     }
   );
-
-  return response.data;
 }
 
 // SIGNUP
@@ -66,7 +64,7 @@ router.post("/signup", async (req, res) => {
     });
 
     if (existingUser) {
-      return res.status(400).json({
+      return res.status(409).json({
         message: "Email already registered",
       });
     }
@@ -77,21 +75,23 @@ router.post("/signup", async (req, res) => {
       name: name.trim(),
       email: normalizedEmail,
       password: hashedPassword,
+      role: "customer",
     });
 
     res.status(201).json({
-      message: "Signup successful",
+      message: "Account created successfully",
       user: {
         id: user._id,
         name: user.name,
         email: user.email,
+        role: user.role,
       },
     });
   } catch (error) {
-    console.error("Signup error:", error.message);
+    console.error("Signup Error:", error.message);
 
     res.status(500).json({
-      message: "Signup failed",
+      message: "Unable to create account",
     });
   }
 });
@@ -103,16 +103,18 @@ router.post("/login", async (req, res) => {
 
     if (!email || !password) {
       return res.status(400).json({
-        message: "Enter email and password",
+        message: "Please enter email and password",
       });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+
     const user = await User.findOne({
-      email: email.trim().toLowerCase(),
+      email: normalizedEmail,
     });
 
     if (!user) {
-      return res.status(400).json({
+      return res.status(401).json({
         message: "Invalid email or password",
       });
     }
@@ -123,7 +125,7 @@ router.post("/login", async (req, res) => {
     );
 
     if (!isMatch) {
-      return res.status(400).json({
+      return res.status(401).json({
         message: "Invalid email or password",
       });
     }
@@ -132,6 +134,7 @@ router.post("/login", async (req, res) => {
       {
         id: user._id,
         email: user.email,
+        role: user.role,
       },
       process.env.JWT_SECRET,
       {
@@ -146,25 +149,26 @@ router.post("/login", async (req, res) => {
         id: user._id,
         name: user.name,
         email: user.email,
+        role: user.role,
       },
     });
   } catch (error) {
-    console.error("Login error:", error.message);
+    console.error("Login Error:", error.message);
 
     res.status(500).json({
-      message: "Login failed",
+      message: "Unable to login",
     });
   }
 });
 
-// FORGOT PASSWORD - SEND OTP
+// FORGOT PASSWORD
 router.post("/forgot-password", async (req, res) => {
   try {
     const { email } = req.body;
 
     if (!email) {
       return res.status(400).json({
-        message: "Enter your registered email",
+        message: "Please enter your email",
       });
     }
 
@@ -176,7 +180,7 @@ router.post("/forgot-password", async (req, res) => {
 
     if (!user) {
       return res.status(404).json({
-        message: "Email is not registered",
+        message: "Email not registered",
       });
     }
 
@@ -188,71 +192,54 @@ router.post("/forgot-password", async (req, res) => {
       .digest("hex");
 
     user.resetOtpHash = otpHash;
-    user.resetOtpExpires = new Date(
-      Date.now() + 10 * 60 * 1000
-    );
+    user.resetOtpExpires = Date.now() + 10 * 60 * 1000;
 
     await user.save();
 
     const htmlContent = `
-      <div style="font-family:Arial,sans-serif;padding:25px;color:#222">
-        <h2 style="color:#2563eb">ShopZone Password Reset</h2>
-        <p>Hello ${user.name},</p>
+      <div style="font-family:Arial,sans-serif;padding:20px;">
+        <h2>ShopZone Password Reset</h2>
         <p>Your password reset OTP is:</p>
-        <h1 style="letter-spacing:8px;color:#2563eb">${otp}</h1>
-        <p>This OTP will expire in 10 minutes.</p>
+        <h1 style="letter-spacing:5px;color:#1558c9;">
+          ${otp}
+        </h1>
+        <p>This OTP is valid for 10 minutes.</p>
         <p>If you did not request this, please ignore this email.</p>
-        <hr />
-        <p style="color:#777">ShopZone Account Security</p>
       </div>
     `;
 
     const textContent = `
-ShopZone Password Reset
-
-Hello ${user.name},
-
-Your password reset OTP is: ${otp}
-
-This OTP will expire in 10 minutes.
-
-If you did not request this, ignore this email.
+      Your ShopZone password reset OTP is ${otp}.
+      This OTP is valid for 10 minutes.
     `;
 
     try {
-      const emailResult = await sendBrevoEmail(
+      await sendBrevoEmail(
         user.email,
         "ShopZone Password Reset OTP",
         htmlContent,
         textContent
       );
-
-      console.log("Brevo email sent:", emailResult.messageId);
-
-      res.json({
-        message: "OTP sent successfully to your email",
-      });
     } catch (emailError) {
       user.resetOtpHash = null;
       user.resetOtpExpires = null;
       await user.save();
 
-      console.error(
-        "Brevo email error:",
-        emailError.response?.data || emailError.message
-      );
+      console.error("Brevo Error:", emailError.message);
 
-      res.status(500).json({
-        message:
-          emailError.response?.data?.message ||
-          "Unable to send OTP. Check Brevo API Key and verified sender.",
+      return res.status(500).json({
+        message: "Unable to send OTP. Please try again later.",
       });
     }
+
+    res.json({
+      message: "OTP sent successfully to your email",
+    });
   } catch (error) {
-    console.error("Forgot password error:", error.message);
+    console.error("Forgot Password Error:", error.message);
 
     res.status(500).json({
-      message: "Forgot password request failed",
+      message: "Unable to process request",
     });
   }
 });
@@ -280,31 +267,30 @@ router.post("/reset-password", async (req, res) => {
       email: normalizedEmail,
     });
 
-    if (!user || !user.resetOtpHash || !user.resetOtpExpires) {
-      return res.status(400).json({
-        message: "OTP not found. Request a new OTP.",
+    if (!user) {
+      return res.status(404).json({
+        message: "User not found",
       });
     }
 
-    if (user.resetOtpExpires.getTime() < Date.now()) {
-      user.resetOtpHash = null;
-      user.resetOtpExpires = null;
-
-      await user.save();
-
+    if (
+      !user.resetOtpHash ||
+      !user.resetOtpExpires ||
+      user.resetOtpExpires < Date.now()
+    ) {
       return res.status(400).json({
-        message: "OTP expired. Request a new OTP.",
+        message: "OTP expired. Please request a new OTP.",
       });
     }
 
     const enteredOtpHash = crypto
       .createHash("sha256")
-      .update(String(otp).trim())
+      .update(otp.toString())
       .digest("hex");
 
     if (enteredOtpHash !== user.resetOtpHash) {
       return res.status(400).json({
-        message: "Incorrect OTP",
+        message: "Invalid OTP",
       });
     }
 
@@ -316,13 +302,13 @@ router.post("/reset-password", async (req, res) => {
     await user.save();
 
     res.json({
-      message: "Password reset successful. Please login.",
+      message: "Password reset successfully",
     });
   } catch (error) {
-    console.error("Reset password error:", error.message);
+    console.error("Reset Password Error:", error.message);
 
     res.status(500).json({
-      message: "Password reset failed",
+      message: "Unable to reset password",
     });
   }
 });

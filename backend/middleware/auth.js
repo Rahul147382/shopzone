@@ -1,7 +1,8 @@
 
 import jwt from "jsonwebtoken";
+import User from "../models/User.js";
 
-export default function authMiddleware(req, res, next) {
+export default async function authMiddleware(req, res, next) {
   try {
     const authHeader = req.headers.authorization;
 
@@ -15,13 +16,25 @@ export default function authMiddleware(req, res, next) {
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+    const user = await User.findById(decoded.id).select(
+      "_id name email role"
+    );
+
+    if (!user) {
+      return res.status(401).json({
+        message: "User not found. Please login again.",
+      });
+    }
+
     req.user = {
-      id: decoded.id,
-      email: decoded.email,
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      role: user.role,
     };
 
     next();
-  } catch {
+  } catch (error) {
     return res.status(401).json({
       message: "Invalid or expired token. Please login again.",
     });
